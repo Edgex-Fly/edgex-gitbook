@@ -2,14 +2,14 @@
 
 ## When to Use This Page
 
-Use order endpoints when you need to create, cancel, or query orders. This page is the core trading workflow entry after you already have metadata, account context, REST authentication, and V2 L2 signing in place.
+Use order endpoints when you need to create, amend, chase, cancel, or query orders. This page is the core trading workflow entry after you already have metadata, account context, REST authentication, and V2 L2 signing in place.
 
 ## Minimal Workflow
 
 1. Load metadata to confirm `contractId`, precision, and related config.
 2. Generate private REST headers as described in [Authentication](../authentication.md).
 3. Generate the EIP-712 L2 signature payload described in [L2 Signature Guide](../sign.md).
-4. Call `createOrder` with both REST authentication and L2 signature fields.
+4. Call `createOrder`, `amendOrder`, or `chaseOrder` with both REST authentication and L2 signature fields.
 
 ## Minimal Create Order Example
 
@@ -34,7 +34,8 @@ curl -X POST "https://<api-domain>/api/v2/private/order/createOrder"   -H "Conte
 
 ## Common Notes
 
-- Order creation requires both private REST authentication and EIP-712 L2 signing.
+- Order creation, amendment, and chase require both private REST authentication and EIP-712 L2 signing.
+- Order amendment and chase require an API key created after order-amendment support is enabled. If an older API key receives an unauthorized signer error when calling `amendOrder` or `chaseOrder`, delete and recreate the API key in **API Management**.
 - Make sure the payload used for request signing matches the actual request body exactly.
 - Use metadata and account queries first so order precision, balances, and margin assumptions are correct.
 
@@ -214,6 +215,201 @@ For signature construction details, see [Authentication](../authentication.md) a
 |requestTime|string(timestamp)|Server request receive time|
 |responseTime|string(timestamp)|Server response return time|
 |traceId|string|Call trace ID|
+
+<a id="opIdamendOrder"></a>
+
+## POST Amend Order
+
+POST /api/v2/private/order/amendOrder
+
+Amends an active order in place without canceling and re-creating it.
+
+**Note**: This endpoint requires both private REST authentication and an EIP-712 `AmendOrderParams` L2 signature (see [Order Amendment & Chase Signature](../sign.md#order-amendment--chase-signature-amendorderparams)).
+
+### Field Requirements by Order Type
+
+- **Resting `LIMIT` orders**: Provide both `price` and `size` (target total order quantity, strictly greater than `cumFillSize`), with at least one value changed. Omit `triggerPrice` and `triggerPriceType`.
+- **Untriggered `STOP_LIMIT` / `TAKE_PROFIT_LIMIT` orders** (non-position TP/SL): Provide `triggerPrice`, `triggerPriceType`, `price`, and `size`.
+- **Untriggered `STOP_MARKET` / `TAKE_PROFIT_MARKET` orders** (non-position TP/SL): Provide `triggerPrice`, `triggerPriceType`, and `size`. Omit `price`.
+- **Position TP/SL orders**: Provide `triggerPrice` and `triggerPriceType`, and omit `price`. Full-position TP/SL orders must also omit `size`; partial-position TP/SL orders must provide `size`.
+
+> Body Request Parameters
+
+```json
+{
+  "accountId": "543429922991899150",
+  "orderId": "564829588270612618",
+  "clientRequestId": "amend-demo-001",
+  "price": "96300.0",
+  "size": "0.002",
+  "l2Nonce": "808220",
+  "l2ExpireTime": "1737254372359",
+  "l2Signature": "0x...",
+  "l2OrderHash": "0x..."
+}
+```
+
+### Request Parameters
+
+|Name|Type|Required|Description|
+|---|---|---|---|
+|body|object|Yes|Request payload|
+|» accountId|string(int64)|Yes|Account ID|
+|» orderId|string(int64)|Yes|Exchange order ID to amend|
+|» clientRequestId|string|Yes|Client-defined idempotency key for this amendment request (unique per account)|
+|» price|string(decimal)|Conditional|New target order price aligned to `tickSize`. Required for limit and conditional-limit orders; omit for market or position TP/SL orders.|
+|» size|string(decimal)|Conditional|New target total order size aligned to `stepSize` (must be strictly greater than `cumFillSize`). Omit for full-position TP/SL orders.|
+|» triggerPrice|string(decimal)|Conditional|New target trigger price aligned to `tickSize`. Required for untriggered conditional/TP/SL orders; omit for resting limit orders.|
+|» triggerPriceType|string|Conditional|Trigger price source for untriggered conditional/TP/SL orders. Enum: `LAST_PRICE`, `ORACLE_PRICE`, `INDEX_PRICE`. Omit for resting limit orders.|
+|» l2Nonce|string(int64)|Yes|Nonce deterministically derived from `clientRequestId` via `CalcNonce(clientRequestId)`|
+|» l2ExpireTime|string(int64)|Yes|Signature expiration timestamp in milliseconds (must be greater than current server time)|
+|» l2Signature|string|Yes|EIP-712 `AmendOrderParams` signature (`operation = 1`)|
+|» l2OrderHash|string|No|Optional `0x`-prefixed 32-byte EIP-712 hash of the target order (can be computed locally when creating the order or read from `order.orderHash`). Must match whether `orderHash` is included in the signed EIP-712 struct.|
+
+> Response Example
+
+> 200 Response
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "orderId": "564829588270612618",
+    "clientRequestId": "amend-demo-001",
+    "type": "AMEND",
+    "status": "AMENDMENT_ACCEPTED",
+    "failureReason": "UNKNOWN_AMENDMENT_FAILURE_REASON",
+    "createdTime": "1734665910120",
+    "updatedTime": "1734665910120",
+    "l2PriceBound": "",
+    "l2Nonce": "808220",
+    "l2ExpireTime": "1737254372359",
+    "l2Signature": {
+      "r": "0x...",
+      "s": "0x...",
+      "v": "0x1b"
+    },
+    "l2SizeBefore": "0.001",
+    "l2ValueBefore": "96.2607",
+    "l2LimitFeeBefore": "1",
+    "matchSequenceId": "0",
+    "l2OrderHash": "0x..."
+  },
+  "msg": null,
+  "errorParam": null,
+  "requestTime": "1734665910105",
+  "responseTime": "1734665910125",
+  "traceId": "8f2a9c4e12b74a9d81a2c3e4f5061728"
+}
+```
+
+### Response Parameters
+
+|Name|Type|Description|
+|---|---|---|
+|code|string|Status code. `"SUCCESS"` for success, otherwise failure.|
+|data|object|`OrderAmendment` record|
+|» orderId|string(int64)|Target order ID|
+|» clientRequestId|string|Client idempotency key for this request|
+|» type|string|Operation type. Enum: `AMEND`, `CHASE`|
+|» status|string|Amendment status. Enum: `AMENDMENT_ACCEPTED`, `AMENDMENT_SUCCEEDED`, `AMENDMENT_FAILED`|
+|» failureReason|string|Failure reason when `status` is `AMENDMENT_FAILED`. Enum: `UNKNOWN_AMENDMENT_FAILURE_REASON`, `STALE_FILLED_SIZE`, `INSUFFICIENT_RESERVED_RESOURCE`, `POST_ONLY_WOULD_TAKE`, `CHASE_BOUND_EXCEEDED`, `ORDER_NOT_FOUND`, `ORDER_NOT_AMENDABLE`, `ORDER_UNCHANGED`, `DYNAMIC_RISK_REJECTED`, `OPEN_INTEREST_LIMIT_EXCEEDED`, `MATCH_INTERNAL_ERROR`, `ORDER_ACCOUNT_MISMATCH`, `INVALID_REMAINING_SIZE`|
+|» createdTime|string(int64)|Creation timestamp in milliseconds|
+|» updatedTime|string(int64)|Last update timestamp in milliseconds|
+|» l2PriceBound|string(decimal)|Signed chase price protection bound (populated for `CHASE`, empty for `AMEND`)|
+|» l2Nonce|string(int64)|L2 nonce for this amendment|
+|» l2ExpireTime|string(int64)|L2 expiration timestamp in milliseconds|
+|» l2Signature|object|Parsed L2 signature (`r`, `s`, `v`)|
+|» l2SizeBefore|string(decimal)|Order L2 size before this amendment took effect|
+|» l2ValueBefore|string(decimal)|Order L2 value before this amendment took effect|
+|» l2LimitFeeBefore|string(decimal)|Order L2 limit fee before this amendment took effect|
+|» matchSequenceId|string(int64)|Match sequence ID at which the amendment took effect (`"0"` while pending)|
+|» l2OrderHash|string|Order hash signed by this amendment, or empty string if signed without `orderHash`|
+|msg|string|Message|
+|errorParam|object|Error parameters|
+|requestTime|string(timestamp)|Server request receive time|
+|responseTime|string(timestamp)|Server response return time|
+|traceId|string|Call trace ID|
+
+<a id="opIdchaseOrder"></a>
+
+## POST Chase Order
+
+POST /api/v2/private/order/chaseOrder
+
+Chases an active limit order to the current same-side best quote (best bid for `BUY`, best ask for `SELL`) subject to a user-signed worst execution price bound (`l2PriceBound`).
+
+**Note**: This endpoint requires both private REST authentication and an EIP-712 `AmendOrderParams` L2 signature with `operation = 2` (see [Order Amendment & Chase Signature](../sign.md#order-amendment--chase-signature-amendorderparams)).
+
+> Body Request Parameters
+
+```json
+{
+  "accountId": "543429922991899150",
+  "orderId": "564829588270612618",
+  "clientRequestId": "chase-demo-001",
+  "l2PriceBound": "101073.7",
+  "l2Nonce": "808221",
+  "l2ExpireTime": "1737254372359",
+  "l2Signature": "0x...",
+  "l2OrderHash": "0x..."
+}
+```
+
+### Request Parameters
+
+|Name|Type|Required|Description|
+|---|---|---|---|
+|body|object|Yes|Request payload|
+|» accountId|string(int64)|Yes|Account ID|
+|» orderId|string(int64)|Yes|Exchange order ID to chase|
+|» clientRequestId|string|Yes|Client-defined idempotency key for this chase request (unique per account)|
+|» l2PriceBound|string(decimal)|Yes|Worst acceptable execution price aligned to `tickSize` (maximum price for `BUY`, minimum price for `SELL`). If the current same-side best quote exceeds this bound, the request is rejected (`ORDER_CHASE_L2_PRICE_BOUND_EXCEEDED` synchronously or `CHASE_BOUND_EXCEEDED` asynchronously).|
+|» l2Nonce|string(int64)|Yes|Nonce deterministically derived from `clientRequestId` via `CalcNonce(clientRequestId)`|
+|» l2ExpireTime|string(int64)|Yes|Signature expiration timestamp in milliseconds|
+|» l2Signature|string|Yes|EIP-712 `AmendOrderParams` signature (`operation = 2`, with `price` set to scaled `l2PriceBound`)|
+|» l2OrderHash|string|No|Optional `0x`-prefixed 32-byte EIP-712 hash of the target order. Must match whether `orderHash` is included in the signed EIP-712 struct.|
+
+> Response Example
+
+> 200 Response
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "orderId": "564829588270612618",
+    "clientRequestId": "chase-demo-001",
+    "type": "CHASE",
+    "status": "AMENDMENT_ACCEPTED",
+    "failureReason": "UNKNOWN_AMENDMENT_FAILURE_REASON",
+    "createdTime": "1734665920450",
+    "updatedTime": "1734665920450",
+    "l2PriceBound": "101073.7",
+    "l2Nonce": "808221",
+    "l2ExpireTime": "1737254372359",
+    "l2Signature": {
+      "r": "0x...",
+      "s": "0x...",
+      "v": "0x1c"
+    },
+    "l2SizeBefore": "0.002",
+    "l2ValueBefore": "192.6000",
+    "l2LimitFeeBefore": "1",
+    "matchSequenceId": "0",
+    "l2OrderHash": "0x..."
+  },
+  "msg": null,
+  "errorParam": null,
+  "requestTime": "1734665920432",
+  "responseTime": "1734665920455",
+  "traceId": "9a3b1d5e23c84f0a92b3d4e5f6172839"
+}
+```
+
+### Response Parameters
+
+Same structure as [POST Amend Order](#opIdamendOrder).
 
 <a id="opIdcancelOrderById"></a>
 
@@ -443,6 +639,7 @@ Retrieves orders by account ID and order IDs (batch operation).
       "cumFillSize": "0",
       "cumFillValue": "0",
       "cumFillFee": "0",
+      "orderHash": "0x8a3d...f109",
       "createdTime": "1734665867870",
       "updatedTime": "1734665867876"
     }
@@ -480,6 +677,7 @@ Retrieves orders by account ID and order IDs (batch operation).
 |» cumFillSize|string(decimal)|Cumulative filled quantity|
 |» cumFillValue|string(decimal)|Cumulative filled value|
 |» cumFillFee|string(decimal)|Cumulative filled fee|
+|» orderHash|string|`0x`-prefixed 32-byte EIP-712 order hash (can be used as `l2OrderHash` in `amendOrder` / `chaseOrder`)|
 |» createdTime|string(int64)|Creation time|
 |» updatedTime|string(int64)|Update time|
 |msg|string|Message|
@@ -528,6 +726,7 @@ Retrieves orders by account ID and client order IDs (batch operation).
       "cumFillSize": "0",
       "cumFillValue": "0",
       "cumFillFee": "0",
+      "orderHash": "0x8a3d...f109",
       "createdTime": "1734665867870",
       "updatedTime": "1734665867876"
     }
@@ -543,6 +742,72 @@ Retrieves orders by account ID and client order IDs (batch operation).
 ### Response Parameters
 
 Same structure as Get Orders by Order IDs endpoint.
+
+<a id="opIdgetOrderAmendmentByClientOrderId"></a>
+
+## GET Get Order Amendments by Client Request IDs
+
+GET /api/v2/private/order/getOrderAmendmentByClientOrderId
+
+Retrieves order amendment and chase records by account ID and client request IDs (batch query).
+
+### Request Parameters
+
+|Name|Type|Required|Description|
+|---|---|---|---|
+|accountId|string(int64)|Yes|Account ID|
+|clientRequestIdList|array[string]|Yes|Comma-separated list of `clientRequestId` values from prior `amendOrder` or `chaseOrder` requests|
+
+> Response Example
+
+> 200 Response
+
+```json
+{
+  "code": "SUCCESS",
+  "data": [
+    {
+      "orderId": "564829588270612618",
+      "clientRequestId": "amend-demo-001",
+      "type": "AMEND",
+      "status": "AMENDMENT_SUCCEEDED",
+      "failureReason": "UNKNOWN_AMENDMENT_FAILURE_REASON",
+      "createdTime": "1734665910120",
+      "updatedTime": "1734665910142",
+      "l2PriceBound": "",
+      "l2Nonce": "808220",
+      "l2ExpireTime": "1737254372359",
+      "l2Signature": {
+        "r": "0x...",
+        "s": "0x...",
+        "v": "0x1b"
+      },
+      "l2SizeBefore": "0.001",
+      "l2ValueBefore": "96.2607",
+      "l2LimitFeeBefore": "1",
+      "matchSequenceId": "1204591",
+      "l2OrderHash": "0x..."
+    }
+  ],
+  "msg": null,
+  "errorParam": null,
+  "requestTime": "1734665947238",
+  "responseTime": "1734665947256",
+  "traceId": "75024bc0d73169cd3e0febfbgd4eb382"
+}
+```
+
+### Response Parameters
+
+|Name|Type|Description|
+|---|---|---|
+|code|string|Status code. `"SUCCESS"` for success, otherwise failure.|
+|data|array[object]|Array of `OrderAmendment` objects (same fields as [POST Amend Order](#opIdamendOrder))|
+|msg|string|Message|
+|errorParam|object|Error parameters|
+|requestTime|string(timestamp)|Server request receive time|
+|responseTime|string(timestamp)|Server response return time|
+|traceId|string|Call trace ID|
 
 <a id="opIdgetActiveOrderPage"></a>
 

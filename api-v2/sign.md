@@ -10,7 +10,7 @@ This document explains how to create Layer 2 (L2) signatures for operations on t
 
 Layer 2 signature is a cryptographic signature that authorizes operations on EdgeX's Layer 2 scaling solution. These signatures:
 
-- **Authorize trading operations** (orders, cancellations)
+- **Authorize trading operations** (orders, order amendments, chase orders, cancellations)
 - **Approve asset movements** (withdrawals, transfers)
 - **Ensure security** without requiring on-chain gas fees for every action
 - **Enable fast execution** while maintaining cryptographic security
@@ -496,6 +496,96 @@ func main() {
     
     log.Printf("Order created: %s", result.Data.OrderId)
 }
+```
+
+---
+
+## Order Amendment & Chase Signature (AmendOrderParams)
+
+Both `POST /api/v2/private/order/amendOrder` and `POST /api/v2/private/order/chaseOrder` use an EIP-712 `AmendOrderParams` payload signed with the **trading private key** (the same signer key used for `createOrder`) and the same domain separator (`name: "EdgeX"`, `version: "1"`, `chainId`, `verifyingContract`).
+
+### EIP-712 Type Definition
+
+When `l2OrderHash` is included in the request (recommended — automatically populated by the official SDKs):
+
+```go
+Types: {
+    EIP712Domain: [
+        { name: "name",              type: "string" },
+        { name: "version",           type: "string" },
+        { name: "chainId",           type: "uint256" },
+        { name: "verifyingContract", type: "address" }
+    ],
+    AmendOrderParams: [
+        { name: "accountId",           type: "uint64" },
+        { name: "orderId",             type: "uint64" },
+        { name: "orderHash",           type: "bytes32" },
+        { name: "clientRequestIdHash", type: "bytes32" },
+        { name: "operation",           type: "uint8" },
+        { name: "price",               type: "int256" },
+        { name: "size",                type: "int256" },
+        { name: "triggerPrice",        type: "int256" },
+        { name: "triggerPriceType",    type: "uint8" },
+        { name: "nonce",               type: "uint256" },
+        { name: "expirationTimestamp", type: "uint256" },
+        { name: "signer",              type: "address" }
+    ]
+}
+```
+
+> **Note on `orderHash`**: `orderHash` is the 32-byte EIP-712 digest of the target order's original `LimitOrderParams` typed data. You can compute it locally when signing `createOrder` or read `orderHash` from order query responses (`getOrderById`, `getActiveOrderPage`) and private WebSocket `order` updates. If `l2OrderHash` is omitted from the HTTP request, omit the `orderHash` field from the `AmendOrderParams` struct definition as well.
+
+### Field Rules
+
+| Field | Calculation |
+|---|---|
+| `accountId` | Account ID (`uint64`) |
+| `orderId` | Target exchange order ID (`uint64`) |
+| `orderHash` | 32-byte hex digest of the target order (`bytes32`, included iff `l2OrderHash` is sent) |
+| `clientRequestIdHash` | `keccak256(utf8(clientRequestId))` (`bytes32`) |
+| `operation` | `1` for `amendOrder`, `2` for `chaseOrder` (`uint8`) |
+| `price` | For `amendOrder`: `price * quoteResolution` (`0` if omitted). For `chaseOrder`: `l2PriceBound * quoteResolution`. |
+| `size` | For `amendOrder`: `size * contractResolution` (`0` if omitted). For `chaseOrder`: `0`. |
+| `triggerPrice` | For `amendOrder`: `triggerPrice * quoteResolution` (`0` if omitted). For `chaseOrder`: `0`. |
+| `triggerPriceType` | `0` (omitted/unknown), `1` (`ORACLE_PRICE`), `2` (`INDEX_PRICE`), `3` (`LAST_PRICE`). Always `0` for `chaseOrder`. |
+| `nonce` | `CalcNonce(clientRequestId)` (`uint256`) |
+| `expirationTimestamp` | `l2ExpireTime / 1000` in Unix seconds (`uint256`) |
+| `signer` | EVM address of the trading signer key (`address`) |
+
+### Chase Protection Price Bound (`l2PriceBound`)
+
+For `chaseOrder`, `l2PriceBound` is the worst acceptable execution price aligned to the contract's `tickSize`. Using `ratio` from `metadata.global.chasePriceBoundRatio` (default `0.05`, i.e., 5%):
+
+- **BUY**: `floor(bestBid * (1 + ratio) / tickSize) * tickSize` (upper bound)
+- **SELL**: `ceil(bestAsk * (1 - ratio) / tickSize) * tickSize` (lower bound)
+
+### SDK Examples (Go & Python)
+
+Both official SDKs automatically cache each order's `contractId`, `side`, `price`, `size`, and `orderHash` locally (falling back to `getOrderById` on cache miss), sign `AmendOrderParams`, and can derive a tick-aligned `l2PriceBound` from live top-of-book depth automatically. Latency-sensitive callers may also pass explicit `contractId`, `price`/`size`, or `l2PriceBound` for single-RTT execution.
+
+**Golang SDK**:
+
+```go
+// Amend only price (reuses cached ContractId, Size, and L2OrderHash)
+amendResp, err := client.AmendOrder(ctx, &order.AmendOrderParams{
+    OrderId: orderID,
+    Price:   "2010.00",
+})
+
+// One-line chase to best quote (or pass ContractId + L2PriceBound for single-RTT)
+chaseResp, err := client.ChaseOrder(ctx, &order.ChaseOrderParams{
+    OrderId: orderID,
+})
+```
+
+**Python SDK**:
+
+```python
+# Amend only price (reuses cached contract_id, size, and l2_order_hash)
+amend_resp = await client.amend_limit_order(order_id, price="2010.00")
+
+# One-line chase to best quote (or pass ChaseOrderParams(..., l2_price_bound=...) for single-RTT)
+chase_resp = await client.chase_order(order_id)
 ```
 
 ---

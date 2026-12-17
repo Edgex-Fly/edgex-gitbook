@@ -267,7 +267,7 @@ This page uses one trimmed live `ORDER_UPDATE` example as the primary trade upda
 
 ### Trigger Scenario
 
-The server pushes this category when an order is created, accepted, triggered, canceled, partially filled, or fully filled, and when that order changes positions or collateral.
+The server pushes this category when an order is created, accepted, amended, chased, triggered, canceled, partially filled, or fully filled, and when that order changes positions or collateral.
 
 ### Message Mapping
 
@@ -310,6 +310,7 @@ The example below is a trimmed live `ORDER_UPDATE` excerpt with representative f
           "cumMatchSize": "0.02",
           "cumMatchValue": "46.1952",
           "cumMatchFee": "0.017554",
+          "orderHash": "0x8a3d...f109",
           "updatedTime": "1773833120256"
         }
       ],

@@ -548,6 +548,7 @@ GET /api/v2/public/meta/getMetaData
 |starkExFundingValidityPeriod|integer(int32)|Funding rate submission validity period in seconds. E.g.: 86400|
 |starkExPriceValidityPeriod|integer(int32)|Oracle price submission validity period in seconds. E.g.: 86400|
 |maintenanceReason|string|Maintenance reason, empty if no maintenance|
+|chasePriceBoundRatio|string(decimal)|Default relative price protection offset for `chaseOrder` (e.g., `0.05` for 5%)|
 
 
 

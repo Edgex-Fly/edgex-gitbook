@@ -25,7 +25,7 @@ Manage trading accounts and query account information.
 
 ### [Order API](./order-api.md)
 
-Create, cancel, and query orders.
+Create, amend, chase, cancel, and query orders.
 
 ### [Asset API](./asset-api.md)
 
@@ -41,7 +41,7 @@ The V2 platform includes private API capabilities beyond the pages currently exp
 
 ## L2 Signature Requirements
 
-Certain private operations require **EIP-712 L2 signatures** in addition to HTTP authentication, including order creation, `setMarginMode`, withdrawals, and transfer-out operations.
+Certain private operations require **EIP-712 L2 signatures** in addition to HTTP authentication, including order creation, order amendment and chase, `setMarginMode`, withdrawals, and transfer-out operations.
 
 For L2 signature implementation details, refer to the [L2 Signature Documentation](../sign.md).
 

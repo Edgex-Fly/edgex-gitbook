@@ -36,7 +36,7 @@ Access public market data without authentication:
 Manage accounts and execute trades (authentication required):
 
 - **[Account API](./private-api/account-api.md)** - Account assets, positions, collateral, leverage settings
-- **[Order API](./private-api/order-api.md)** - Create, cancel, and query orders
+- **[Order API](./private-api/order-api.md)** - Create, amend, chase, cancel, and query orders
 - **[Asset API](./private-api/asset-api.md)** - Deposits, withdrawals, cross-chain transfers
 - **[Transfer API](./private-api/transfer-api.md)** - Inter-account fund transfers
 
